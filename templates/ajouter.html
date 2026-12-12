@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Ajouter un équipement{% endblock %}
+
+{% macro text_field(name, label, max_length, example, values, errors) %}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="text" required maxlength="{{ max_length }}"
+         value="{{ values.get(name, '') }}" placeholder="Ex. : {{ example }}"
+         {% if errors.get(name) %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
+  {% if errors.get(name) %}<p class="field-error" id="{{ name }}-error">{{ errors[name] }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Ajouter un équipement</h1>
+    <p>Tous les champs sont obligatoires.</p>
+  </div>
+</div>
+
+<form class="card equipment-form" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {{ text_field("nom", "Nom", 150, "Carte ESP32 #07", values, errors) }}
+  {{ text_field("categorie", "Catégorie", 100, "IoT", values, errors) }}
+  {{ text_field("localisation", "Localisation", 100, "Salle B12", values, errors) }}
+  <div class="field">
+    <label for="etat">État</label>
+    <select id="etat" name="etat" required {% if errors.get('etat') %}aria-invalid="true" aria-describedby="etat-error"{% endif %}>
+      {% for status in statuses %}
+      <option {% if status == values.get('etat') %}selected{% endif %}>{{ status }}</option>
+      {% endfor %}
+    </select>
+    {% if errors.get('etat') %}<p class="field-error" id="etat-error">{{ errors['etat'] }}</p>{% endif %}
+  </div>
+  <div class="form-actions">
+    <button class="button" type="submit">Ajouter l'équipement</button>
+    <a class="button button-secondary" href="{{ url_for('index') }}">Annuler</a>
+  </div>
+</form>
+{% endblock %}

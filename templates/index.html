@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Inventaire{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Inventaire des équipements</h1>
+    <p>Consultez le matériel du laboratoire et mettez à jour son état.</p>
+  </div>
+  <a class="button" href="{{ url_for('add_equipment') }}">Ajouter un équipement</a>
+</div>
+
+<dl class="stats">
+  <div class="stat stat-total">
+    <dt>Total</dt>
+    <dd>{{ equipment_list|length }}</dd>
+  </div>
+  {% for status, css_class in statuses.items() %}
+  <div class="stat stat-{{ css_class }}">
+    <dt>{{ status }}</dt>
+    <dd>{{ counts[status] }}</dd>
+  </div>
+  {% endfor %}
+</dl>
+
+{% if equipment_list %}
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">ID</th>
+        <th scope="col">Nom</th>
+        <th scope="col">Catégorie</th>
+        <th scope="col">Localisation</th>
+        <th scope="col">État</th>
+        <th scope="col">Mise à jour (UTC)</th>
+        <th scope="col">Changer l'état</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for equipment in equipment_list %}
+      <tr>
+        <td data-label="ID">{{ equipment.id }}</td>
+        <td data-label="Nom" class="name">{{ equipment.nom }}</td>
+        <td data-label="Catégorie">{{ equipment.categorie }}</td>
+        <td data-label="Localisation">{{ equipment.localisation }}</td>
+        <td data-label="État"><span class="badge badge-{{ statuses.get(equipment.etat, '') }}">{{ equipment.etat }}</span></td>
+        <td data-label="Mise à jour (UTC)" class="date">{{ equipment.date_maj.strftime('%d/%m/%Y %H:%M') }}</td>
+        <td data-label="Changer l'état">
+          <form class="status-form" method="post" action="{{ url_for('change_status', equipment_id=equipment.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <select name="etat" aria-label="Nouvel état de {{ equipment.nom }}">
+              {% for status in statuses %}
+              <option {% if status == equipment.etat %}selected{% endif %}>{{ status }}</option>
+              {% endfor %}
+            </select>
+            <button class="button button-small" type="submit">Enregistrer</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="card message-card">
+  <h2>Aucun équipement enregistré</h2>
+  <p>Ajoutez un premier équipement pour commencer l'inventaire.</p>
+</div>
+{% endif %}
+{% endblock %}

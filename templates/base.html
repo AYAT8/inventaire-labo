@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Inventaire{% endblock %} · Inventaire Labo</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=app_version) }}">
+  <script src="{{ url_for('static', filename='js/app.js', v=app_version) }}" defer></script>
+</head>
+<body>
+  <header class="navbar">
+    <div class="container navbar-content">
+      <a class="brand" href="{{ url_for('index') }}">Inventaire Labo</a>
+      <nav aria-label="Navigation principale">
+        <a href="{{ url_for('index') }}" {% if request.endpoint == 'index' %}aria-current="page"{% endif %}>Inventaire</a>
+        <a href="{{ url_for('add_equipment') }}" {% if request.endpoint == 'add_equipment' %}aria-current="page"{% endif %}>Ajouter</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      <p class="flash flash-{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer>
+    <div class="container footer-content">
+      <span>Gestion d'inventaire du laboratoire</span>
+      <span>Version {{ app_version }}</span>
+    </div>
+  </footer>
+</body>
+</html>
