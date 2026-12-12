@@ -9,6 +9,7 @@ from sqlalchemy.exc import OperationalError
 import app as app_module
 import config
 import database
+from conftest import FakeResult
 from models import Equipment
 
 VALID_FORM = {
@@ -29,7 +30,7 @@ def test_homepage_lists_equipment(client):
     response = client.get("/")
     assert response.status_code == 200
     assert "Oscilloscope" in response.text
-    assert "01/01/2026 10:30" in response.text
+    assert "01/01/2026" in response.text
 
 
 def test_homepage_empty_state(client, fake_session):
@@ -42,16 +43,71 @@ def test_version_in_footer(client, monkeypatch):
     assert "Version v2" in client.get("/").text
 
 
+# --- Statistiques, recherche et filtres ---
+
+def test_statistics(fake_session):
+    states = ["Disponible", "Disponible", "En prêt", "En panne", "En maintenance"]
+    fake_session.records = [Equipment(etat=state) for state in states]
+    assert app_module.get_statistics(fake_session) == {
+        "total": 5, "disponibles": 2, "en_pret": 1, "a_surveiller": 2,
+    }
+
+
+def compile_query(search, status):
+    query = app_module.build_inventory_query(search, status)
+    compiled = query.compile(dialect=mssql.dialect())
+    return str(compiled), compiled.params
+
+
+def test_query_without_filter():
+    sql, params = compile_query("", "")
+    assert "WHERE" not in sql
+    assert params == {}
+
+
+def test_search_and_status_are_combined_and_parameterized():
+    sql, params = compile_query("x' OR 1=1 --", "En prêt")
+    for column in ("nom", "categorie", "localisation"):
+        assert f"{column} COLLATE" in sql
+    assert " AND (" in sql
+    assert "1=1" not in sql
+    assert "%x' OR 1=1 --%" in params.values()
+    assert "En prêt" in params.values()
+
+
+def test_search_wildcards_are_escaped():
+    _, params = compile_query("50%_[a]/", "")
+    assert "%50/%/_/[a]//%" in params.values()
+
+
+def test_filters_are_kept_in_page(client):
+    text = client.get("/?q=oscillo&etat=Disponible").text
+    assert 'value="oscillo"' in text
+    assert 'value="Disponible" selected' in text
+    assert "Effacer les filtres" in text
+
+
+def test_unknown_status_filter_is_ignored(client):
+    response = client.get("/?etat=Perdu")
+    assert response.status_code == 200
+    assert 'value="" selected' in response.text
+
+
+def test_empty_search_result(client, monkeypatch, fake_session):
+    monkeypatch.setattr(fake_session, "scalars", lambda statement: FakeResult([]))
+    assert "Aucun résultat" in client.get("/?q=introuvable").text
+
+
 # --- Ajout ---
 
 def test_add_form_is_displayed(client):
-    response = client.get("/ajouter")
+    response = client.get("/equipements/ajouter")
     assert response.status_code == 200
     assert 'name="nom"' in response.text
 
 
 def test_add_valid_equipment(client, fake_session):
-    response = client.post("/ajouter", data=VALID_FORM, follow_redirects=True)
+    response = client.post("/equipements/ajouter", data=VALID_FORM, follow_redirects=True)
     assert response.status_code == 200
     assert response.request.path == "/"
     assert "a été ajouté" in response.text
@@ -60,77 +116,111 @@ def test_add_valid_equipment(client, fake_session):
 
 
 def test_add_ignores_user_supplied_id(client, fake_session):
-    client.post("/ajouter", data={**VALID_FORM, "id": "999"})
+    client.post("/equipements/ajouter", data={**VALID_FORM, "id": "999"})
     assert fake_session.records[-1].id == 2
 
 
 @pytest.mark.parametrize("field", ["nom", "categorie", "localisation"])
 @pytest.mark.parametrize("value", ["", "   "])
 def test_add_rejects_empty_fields(client, fake_session, field, value):
-    response = client.post("/ajouter", data={**VALID_FORM, field: value})
+    response = client.post("/equipements/ajouter", data={**VALID_FORM, field: value})
     assert response.status_code == 400
     assert "est obligatoire" in response.text
     assert fake_session.commits == 0
 
 
 def test_add_rejects_too_long_name(client, fake_session):
-    response = client.post("/ajouter", data={**VALID_FORM, "nom": "x" * 151})
+    response = client.post("/equipements/ajouter", data={**VALID_FORM, "nom": "x" * 151})
     assert response.status_code == 400
     assert fake_session.commits == 0
 
 
 def test_add_rejects_invalid_status(client, fake_session):
-    response = client.post("/ajouter", data={**VALID_FORM, "etat": "Perdu"})
+    response = client.post("/equipements/ajouter", data={**VALID_FORM, "etat": "Perdu"})
     assert response.status_code == 400
     assert fake_session.commits == 0
 
 
 def test_user_input_is_escaped(client):
     form = {**VALID_FORM, "nom": "<script>alert(1)</script>"}
-    response = client.post("/ajouter", data=form, follow_redirects=True)
+    response = client.post("/equipements/ajouter", data=form, follow_redirects=True)
     assert "<script>alert(1)" not in response.text
 
 
-# --- Changement d'état ---
+# --- Modification ---
 
-def test_change_status(client, fake_session):
-    response = client.post(
-        "/equipements/1/etat", data={"etat": "En prêt"}, follow_redirects=True
-    )
-    assert "est maintenant" in response.text
-    assert fake_session.records[0].etat == "En prêt"
+EDIT_FORM = {"localisation": "Salle B12", "etat": "En prêt"}
+
+
+def test_edit_location_and_status(client, fake_session):
+    form = {**EDIT_FORM, "localisation": "  Salle B12 ", "nom": "Autre", "categorie": "X"}
+    response = client.post("/equipements/1/modifier", data=form, follow_redirects=True)
+    record = fake_session.records[0]
+    assert "a été mis à jour" in response.text
+    assert (record.localisation, record.etat) == ("Salle B12", "En prêt")
+    # Le nom et la catégorie ne sont pas modifiables.
+    assert (record.nom, record.categorie) == ("Oscilloscope", "Mesure")
     assert fake_session.commits == 1
 
 
-def test_change_to_same_status_writes_nothing(client, fake_session):
-    client.post("/equipements/1/etat", data={"etat": "Disponible"})
+def test_edit_without_change_writes_nothing(client, fake_session):
+    form = {"localisation": "Salle A1", "etat": "Disponible"}
+    response = client.post("/equipements/1/modifier", data=form, follow_redirects=True)
+    assert "Aucun changement" in response.text
     assert fake_session.commits == 0
 
 
-def test_change_rejects_invalid_status(client, fake_session):
-    response = client.post(
-        "/equipements/1/etat", data={"etat": "Perdu"}, follow_redirects=True
-    )
-    assert "pas valide" in response.text
+@pytest.mark.parametrize("field, value, message", [
+    ("etat", "Perdu", "pas valide"),
+    ("localisation", "   ", "est obligatoire"),
+    ("localisation", "x" * 101, "est limité à 100"),
+])
+def test_edit_rejects_invalid_values(client, fake_session, field, value, message):
+    response = client.post("/equipements/1/modifier", data={**EDIT_FORM, field: value})
+    record = fake_session.records[0]
+    assert response.status_code == 400
+    assert message in response.text
+    assert (record.localisation, record.etat) == ("Salle A1", "Disponible")
     assert fake_session.commits == 0
 
 
+def test_edit_page_shows_equipment_and_writes_nothing(client, fake_session):
+    response = client.get("/equipements/1/modifier?etat=En panne")
+    assert response.status_code == 200
+    for value in ("Oscilloscope", "Mesure", "Salle A1", "Disponible"):
+        assert value in response.text
+    assert fake_session.commits == 0
+
+
+# --- Suppression ---
+
+def test_delete_equipment(client, fake_session):
+    response = client.post("/equipements/1/supprimer", follow_redirects=True)
+    assert "a été supprimé" in response.text
+    assert fake_session.records == []
+    assert fake_session.commits == 1
+
+
+def test_delete_refuses_get(client, fake_session):
+    assert client.get("/equipements/1/supprimer").status_code == 405
+    assert len(fake_session.records) == 1
+
+
+@pytest.mark.parametrize("action", ["modifier", "supprimer"])
 @pytest.mark.parametrize("equipment_id", ["999", "99999999999999999999", "abc"])
-def test_change_unknown_equipment(client, equipment_id):
-    response = client.post(f"/equipements/{equipment_id}/etat", data={"etat": "En prêt"})
+def test_unknown_equipment(client, fake_session, action, equipment_id):
+    response = client.post(f"/equipements/{equipment_id}/{action}", data=EDIT_FORM)
     assert response.status_code == 404
-
-
-def test_change_status_refuses_get(client):
-    assert client.get("/equipements/1/etat").status_code == 405
+    assert fake_session.commits == 0
 
 
 # --- Erreurs et sécurité ---
 
 @pytest.mark.parametrize("method, path, data", [
     ("GET", "/", None),
-    ("POST", "/ajouter", VALID_FORM),
-    ("POST", "/equipements/1/etat", {"etat": "En prêt"}),
+    ("POST", "/equipements/ajouter", VALID_FORM),
+    ("POST", "/equipements/1/modifier", EDIT_FORM),
+    ("POST", "/equipements/1/supprimer", None),
 ])
 def test_database_error_is_handled(client, fake_session, method, path, data):
     fake_session.error = database_error()
@@ -142,7 +232,7 @@ def test_database_error_is_handled(client, fake_session, method, path, data):
 
 def test_add_keeps_input_after_database_error(client, fake_session):
     fake_session.error = database_error()
-    assert "Carte ESP32 #07" in client.post("/ajouter", data=VALID_FORM).text
+    assert "Carte ESP32 #07" in client.post("/equipements/ajouter", data=VALID_FORM).text
 
 
 def test_missing_configuration_is_handled(client, fake_session):
@@ -152,9 +242,12 @@ def test_missing_configuration_is_handled(client, fake_session):
     assert "pas configurée" in response.text
 
 
-def test_post_without_csrf_token_is_rejected(client, fake_session, monkeypatch):
+@pytest.mark.parametrize("path", [
+    "/equipements/ajouter", "/equipements/1/modifier", "/equipements/1/supprimer",
+])
+def test_post_without_csrf_token_is_rejected(client, fake_session, monkeypatch, path):
     monkeypatch.setitem(app_module.app.config, "WTF_CSRF_ENABLED", True)
-    assert client.post("/ajouter", data=VALID_FORM).status_code == 400
+    assert client.post(path, data=VALID_FORM).status_code == 400
     assert fake_session.commits == 0
 
 

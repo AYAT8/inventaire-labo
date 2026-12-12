@@ -4,7 +4,7 @@ import logging
 
 from flask import Flask, abort, flash, redirect, render_template, request, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from config import Config, ConfigurationError
@@ -23,7 +23,15 @@ TEXT_FIELDS = {
     "categorie": ("Catégorie", 100),
     "localisation": ("Localisation", 100),
 }
+ALL_FIELDS = (*TEXT_FIELDS, "etat")
+# Champs modifiables après la création de l'équipement.
+EDITABLE_FIELDS = ("localisation", "etat")
 MAX_SQL_INT = 2_147_483_647
+MAX_SEARCH_LENGTH = 150
+
+# Comparaison sans tenir compte des majuscules ni des accents :
+# « electronique » trouve « Électronique ».
+SEARCH_COLLATION = "Latin1_General_100_CI_AI"
 
 DATABASE_ERRORS = (SQLAlchemyError, ConfigurationError)
 DATABASE_ERROR_MESSAGE = (
@@ -42,10 +50,12 @@ def log_database_error(error):
     app.logger.error("Erreur base de données : %s", getattr(error, "orig", None) or error)
 
 
-def validate_equipment(form):
-    """Retourne les valeurs nettoyées et les erreurs, indexées par champ."""
+def validate_equipment(form, fields=ALL_FIELDS):
+    """Retourne les valeurs nettoyées et les erreurs des champs demandés."""
     values, errors = {}, {}
     for field, (label, max_length) in TEXT_FIELDS.items():
+        if field not in fields:
+            continue
         values[field] = form.get(field, "").strip()
         if not values[field]:
             errors[field] = f"Le champ « {label} » est obligatoire."
@@ -60,18 +70,67 @@ def validate_equipment(form):
     return values, errors
 
 
+def build_inventory_query(search, status):
+    """Construit la requête de l'inventaire selon la recherche et l'état choisis."""
+    query = select(Equipment).order_by(Equipment.id)
+    if status:
+        query = query.where(Equipment.etat == status)
+    if search:
+        # Dans un LIKE, ces caractères sont des jokers : on les échappe pour
+        # les chercher tels quels. La valeur est ensuite envoyée en paramètre.
+        escaped = search
+        for character in "/%_[":
+            escaped = escaped.replace(character, "/" + character)
+        query = query.where(
+            or_(
+                *(
+                    column.collate(SEARCH_COLLATION).like(f"%{escaped}%", escape="/")
+                    for column in (
+                        Equipment.nom,
+                        Equipment.categorie,
+                        Equipment.localisation,
+                    )
+                )
+            )
+        )
+    return query
+
+
+def get_statistics(session):
+    """Calcule les quatre indicateurs avec une seule requête GROUP BY."""
+    rows = session.execute(
+        select(Equipment.etat, func.count()).group_by(Equipment.etat)
+    ).all()
+    counts = {status: count for status, count in rows}
+    return {
+        "total": sum(counts.values()),
+        "disponibles": counts.get("Disponible", 0),
+        "en_pret": counts.get("En prêt", 0),
+        "a_surveiller": counts.get("En panne", 0) + counts.get("En maintenance", 0),
+    }
+
+
 @app.get("/")
 def index():
+    search = request.args.get("q", "").strip()[:MAX_SEARCH_LENGTH]
+    status = request.args.get("etat", "")
+    if status not in STATUSES:
+        status = ""
+
     with open_session() as session:
-        equipment_list = session.scalars(select(Equipment).order_by(Equipment.id)).all()
+        statistics = get_statistics(session)
+        equipment_list = session.scalars(build_inventory_query(search, status)).all()
 
-    counts = dict.fromkeys(STATUSES, 0)
-    for equipment in equipment_list:
-        counts[equipment.etat] = counts.get(equipment.etat, 0) + 1
-    return render_template("index.html", equipment_list=equipment_list, counts=counts)
+    return render_template(
+        "index.html",
+        equipment_list=equipment_list,
+        statistics=statistics,
+        search=search,
+        selected_status=status,
+    )
 
 
-@app.route("/ajouter", methods=["GET", "POST"])
+@app.route("/equipements/ajouter", methods=["GET", "POST"])
 def add_equipment():
     if request.method == "GET":
         return render_template("ajouter.html", values={"etat": "Disponible"}, errors={})
@@ -94,25 +153,51 @@ def add_equipment():
     return redirect(url_for("index"))
 
 
-@app.post(f"/equipements/<int(max={MAX_SQL_INT}):equipment_id>/etat")
-def change_status(equipment_id):
-    new_status = request.form.get("etat", "")
-    if new_status not in STATUSES:
-        flash("L'état demandé n'est pas valide.", "error")
-        return redirect(url_for("index"))
+def get_equipment_or_404(session, equipment_id):
+    equipment = session.get(Equipment, equipment_id)
+    if equipment is None:
+        abort(404, description=f"L'équipement n° {equipment_id} n'existe pas.")
+    return equipment
 
+
+@app.route(
+    f"/equipements/<int(max={MAX_SQL_INT}):equipment_id>/modifier",
+    methods=["GET", "POST"],
+)
+def edit_equipment(equipment_id):
     with open_session() as session:
-        equipment = session.get(Equipment, equipment_id)
-        if equipment is None:
-            abort(404, description=f"L'équipement n° {equipment_id} n'existe pas.")
+        equipment = get_equipment_or_404(session, equipment_id)
+        current = {field: getattr(equipment, field) for field in EDITABLE_FIELDS}
+        values, errors = current, {}
 
+        if request.method == "POST":
+            values, errors = validate_equipment(request.form, EDITABLE_FIELDS)
+            if not errors:
+                name = equipment.nom
+                if values == current:
+                    flash(f"Aucun changement pour « {name} ».", "info")
+                else:
+                    # Le modèle met aussi date_maj à jour (UTC).
+                    for field, value in values.items():
+                        setattr(equipment, field, value)
+                    session.commit()
+                    flash(f"L'équipement « {name} » a été mis à jour.", "success")
+                return redirect(url_for("index"))
+
+        page = render_template(
+            "modifier.html", equipment=equipment, values=values, errors=errors
+        )
+    return page, 400 if errors else 200
+
+
+@app.post(f"/equipements/<int(max={MAX_SQL_INT}):equipment_id>/supprimer")
+def delete_equipment(equipment_id):
+    with open_session() as session:
+        equipment = get_equipment_or_404(session, equipment_id)
         name = equipment.nom
-        if equipment.etat == new_status:
-            flash(f"« {name} » est déjà à l'état « {new_status} ».", "info")
-        else:
-            equipment.etat = new_status
-            session.commit()
-            flash(f"L'état de « {name} » est maintenant « {new_status} ».", "success")
+        session.delete(equipment)
+        session.commit()
+    flash(f"L'équipement « {name} » a été supprimé.", "success")
     return redirect(url_for("index"))
 
 
@@ -135,7 +220,7 @@ def handle_database_error(error):
 @app.errorhandler(404)
 def handle_not_found(error):
     message = "La page ou l'équipement demandé n'existe pas."
-    if request.endpoint == "change_status":
+    if request.endpoint in ("edit_equipment", "delete_equipment"):
         message = error.description
     return render_template("erreur.html", title="Introuvable", message=message), 404
 
@@ -147,4 +232,7 @@ def handle_csrf_error(error):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000)
+    # Développement local : le serveur redémarre quand un fichier Python change et
+    # relit les templates modifiés. Sans cela, il servirait d'anciennes pages.
+    app.jinja_env.auto_reload = True
+    app.run(host="127.0.0.1", port=5000, use_reloader=True)

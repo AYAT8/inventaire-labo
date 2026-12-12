@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_icones.html" import icon %}
+{% from "_champs.html" import text_field, status_field %}
+{% block title %}Modifier un équipement{% endblock %}
+
+{% block content %}
+<div class="form-page">
+  <a class="back-link" href="{{ url_for('index') }}">{{ icon("back") }}Retour à l'inventaire</a>
+  <h1>Modifier un équipement</h1>
+  <p class="page-description">Changez la localisation ou l'état de cet équipement.</p>
+
+  <div class="card form-card">
+    <div>
+      <h2>{{ equipment.nom }}</h2>
+      <dl class="details">
+        <div><dt>Catégorie</dt><dd>{{ equipment.categorie }}</dd></div>
+        <div><dt>Localisation actuelle</dt><dd>{{ equipment.localisation }}</dd></div>
+        <div><dt>État actuel</dt><dd><span class="badge badge-{{ statuses.get(equipment.etat, '') }}">{{ equipment.etat }}</span></dd></div>
+        <div><dt>Dernière mise à jour</dt><dd>{{ equipment.date_maj.strftime("%d/%m/%Y %H:%M") }} UTC</dd></div>
+      </dl>
+    </div>
+
+    <form class="edit-form form-grid" method="post" data-loading-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ text_field("localisation", "Localisation", 100, "Salle B12", values, errors) }}
+      {{ status_field("État", statuses, values, errors) }}
+      <div class="form-actions">
+        <button class="button button-primary" type="submit">Enregistrer</button>
+        <a class="button button-secondary" href="{{ url_for('index') }}">Annuler</a>
+      </div>
+    </form>
+  </div>
+
+  {# La suppression demande deux clics : ouvrir ce bloc, puis confirmer. #}
+  <details class="card delete-card">
+    <summary>{{ icon("trash") }}Supprimer cet équipement</summary>
+    <form method="post" action="{{ url_for('delete_equipment', equipment_id=equipment.id) }}" data-loading-form="Suppression…">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <p>« {{ equipment.nom }} » sera retiré définitivement de l'inventaire. Cette action est irréversible.</p>
+      <button class="button button-danger" type="submit">Supprimer définitivement</button>
+    </form>
+  </details>
+</div>
+{% endblock %}

@@ -19,10 +19,10 @@ BEGIN
     CREATE USER [app_inventaire] WITH PASSWORD = N'<MOT_DE_PASSE>';
 END;
 
--- Uniquement les droits nécessaires : ni DELETE, ni modification du schéma.
-GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.equipements TO [app_inventaire];
+-- Uniquement les droits nécessaires, sur cette seule table. Aucun droit sur le schéma.
+GRANT SELECT, INSERT, UPDATE, DELETE ON OBJECT::dbo.equipements TO [app_inventaire];
 
--- Contrôle : doit afficher SELECT, INSERT et UPDATE sur equipements
+-- Contrôle : doit afficher SELECT, INSERT, UPDATE et DELETE sur equipements
 -- (une ligne CONNECT, accordée automatiquement, apparaît aussi).
 SELECT permission_name, state_desc, OBJECT_NAME(major_id) AS objet
 FROM sys.database_permissions

@@ -1,11 +1,20 @@
 """Outils communs aux tests simulés : une fausse session remplace Azure SQL."""
 
+from collections import Counter
 from datetime import datetime
 
 import pytest
 
 import app as app_module
 from models import Equipment
+
+
+class FakeResult:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def all(self):
+        return self.rows
 
 
 class FakeSession:
@@ -24,11 +33,12 @@ class FakeSession:
     def __exit__(self, *args):
         return False
 
-    def scalars(self, statement):
-        return self
+    def execute(self, statement):
+        # Seule requête concernée : le nombre d'équipements par état.
+        return FakeResult(list(Counter(r.etat for r in self.records).items()))
 
-    def all(self):
-        return self.records
+    def scalars(self, statement):
+        return FakeResult(self.records)
 
     def get(self, model, record_id):
         return next((r for r in self.records if r.id == record_id), None)
@@ -39,6 +49,9 @@ class FakeSession:
         record.id = len(self.records) + 1
         record.date_maj = datetime(2026, 1, 1)
         self.records.append(record)
+
+    def delete(self, record):
+        self.records.remove(record)
 
     def commit(self):
         self.commits += 1

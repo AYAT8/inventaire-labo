@@ -1,10 +1,12 @@
 {% extends "base.html" %}
+{% from "_icones.html" import icon %}
 {% block title %}{{ title }}{% endblock %}
 
 {% block content %}
-<div class="card message-card">
+<div class="card empty-state">
+  <span class="empty-icon">{{ icon("alert") }}</span>
   <h1>{{ title }}</h1>
   <p>{{ message }}</p>
-  <a class="button" href="{{ url_for('index') }}">Retour à l'inventaire</a>
+  <a class="button button-primary" href="{{ url_for('index') }}">Retour à l'inventaire</a>
 </div>
 {% endblock %}

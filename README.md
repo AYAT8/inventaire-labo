@@ -1,8 +1,8 @@
-# Inventaire Labo
+# Lab Inventory
 
 Application web de gestion de l'inventaire d'un laboratoire, réalisée avec Flask et Azure SQL Database (mini-projet n° 5, module Cloud Computing).
 
-Elle permet de consulter les équipements, d'en ajouter et de changer leur état : Disponible, En prêt, En panne ou En maintenance.
+Elle permet de consulter et de rechercher les équipements, d'en ajouter, de changer leur localisation ou leur état (Disponible, En prêt, En panne, En maintenance) et de les supprimer.
 
 ## Architecture
 
@@ -24,15 +24,26 @@ L'application ne stocke aucune donnée : l'inventaire se trouve uniquement dans 
 | `sql/` | Scripts à exécuter manuellement |
 | `tests/` | Tests simulés et tests Azure |
 
+### Routes
+
+| Méthode | Adresse | Rôle |
+|---|---|---|
+| GET | `/` | Tableau de bord ; paramètres facultatifs `q` (recherche) et `etat` (filtre) |
+| GET, POST | `/equipements/ajouter` | Ajouter un équipement |
+| GET, POST | `/equipements/<id>/modifier` | Changer la localisation ou l'état |
+| POST | `/equipements/<id>/supprimer` | Supprimer un équipement |
+
 ### Choix techniques
 
+- **Recherche et filtres** : ils sont exécutés par Azure SQL (`LIKE` paramétré sur le nom, la catégorie et la localisation), sans tenir compte des accents ni des majuscules. Le JavaScript ne fait que rafraîchir les résultats pendant la saisie.
+- **Statistiques** : une seule requête `GROUP BY etat` fournit les quatre indicateurs. « À surveiller » additionne En panne et En maintenance.
 - **Schéma existant** : l'application n'appelle jamais `create_all()`. SQL Server génère `id` et `date_maj` à l'insertion.
-- **Date en UTC** : chaque changement d'état exécute aussi `date_maj = SYSUTCDATETIME()`.
+- **Date en UTC** : chaque modification exécute aussi `date_maj = SYSUTCDATETIME()`.
 - **Pas de connexion gardée ouverte** (`NullPool`) : une connexion inactive empêcherait la mise en pause de la base serverless et consommerait le quota gratuit.
 - **Nouvelles tentatives** : la première connexion après une pause peut échouer (erreur 40613). L'application réessaie deux fois.
 - **Sécurité** : connexion chiffrée avec vérification du certificat, requêtes paramétrées, jetons CSRF et utilisateur SQL à droits limités.
 
-L'application n'a pas d'authentification : toute personne qui connaît son adresse peut modifier l'inventaire.
+L'application n'a pas d'authentification : toute personne qui connaît son adresse peut modifier l'inventaire ou supprimer des équipements.
 
 ## Installation (Windows)
 
@@ -55,7 +66,7 @@ L'application ne doit pas utiliser le compte administrateur du serveur. Connect�
 
 1. Ouvrir `sql/create_app_user.sql` et le relire.
 2. Remplacer `<MOT_DE_PASSE>` dans l'éditeur de requêtes, sans enregistrer le mot de passe dans le fichier.
-3. Exécuter le script. Il crée `app_inventaire`, avec les droits `SELECT`, `INSERT` et `UPDATE` sur `dbo.equipements`.
+3. Exécuter le script. Il crée `app_inventaire`, avec les droits `SELECT`, `INSERT`, `UPDATE` et `DELETE` sur `dbo.equipements`.
 
 ### 2. Autoriser son adresse IP
 
@@ -94,7 +105,7 @@ Le fichier `.env` est exclu de Git et ne doit jamais être publié.
 .\.venv\Scripts\python app.py
 ```
 
-L'application est disponible sur <http://127.0.0.1:5000>.
+L'application est disponible sur <http://127.0.0.1:5000>. Le serveur se recharge quand le code change. Après une modification de `.env`, il faut l'arrêter (`Ctrl+C`) et le relancer.
 
 ## Tests
 
